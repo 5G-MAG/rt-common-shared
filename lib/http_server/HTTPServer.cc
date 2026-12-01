@@ -22,6 +22,10 @@
 #include <memory>
 #include <mutex>
 
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
 #include "common.hh"
 #include "HTTPRequestHandler.hh"
 #include "HTTPRequest.hh"
@@ -54,12 +58,27 @@ HTTPServer::HTTPServer(const SockAddr &listen_address, const std::shared_ptr<HTT
     run();
 }
 
+HTTPServer::HTTPServer(const SockAddr &listen_address, const std::shared_ptr<HTTPRequestHandler> &request_handler,
+                       const TlsConfig &tls)
+    :m_listenAddress(listen_address)
+    ,m_requestHandler(request_handler)
+    ,m_mutex(new decltype(m_mutex)::element_type)
+    ,m_mhd(nullptr)
+    ,m_serverName()
+    ,m_tls(tls)
+{
+    run();
+}
+
 HTTPServer::HTTPServer(HTTPServer &&other)
     :m_listenAddress(std::move(other.m_listenAddress))
     ,m_requestHandler(std::move(other.m_requestHandler))
     ,m_mutex(new decltype(m_mutex)::element_type)
     ,m_mhd(other.m_mhd)
     ,m_serverName(std::move(other.m_serverName))
+    ,m_tls(std::move(other.m_tls))
+    ,m_tlsCertificatePem(std::move(other.m_tlsCertificatePem))
+    ,m_tlsPrivateKeyPem(std::move(other.m_tlsPrivateKeyPem))
 {
     other.m_mhd = nullptr;
 }
@@ -78,15 +97,54 @@ HTTPServer &HTTPServer::operator=(HTTPServer &&other)
     m_requestHandler = std::move(other.m_requestHandler);
     m_mhd = other.m_mhd;
     other.m_mhd = nullptr;
+    m_tls = std::move(other.m_tls);
+    m_tlsCertificatePem = std::move(other.m_tlsCertificatePem);
+    m_tlsPrivateKeyPem = std::move(other.m_tlsPrivateKeyPem);
 
     return *this;
+}
+
+/* The whole text of a file, which has to exist and not be empty: the file of a TLS certificate or key. */
+static std::string read_pem_file(const std::string &path, const char *what)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error(std::string("Cannot read the TLS ") + what + " file \"" + path + "\"");
+    std::ostringstream text;
+    text << in.rdbuf();
+    if (text.str().empty()) throw std::runtime_error(std::string("The TLS ") + what + " file \"" + path + "\" is empty");
+    return text.str();
 }
 
 void HTTPServer::run()
 {
     std::lock_guard<decltype(m_mutex)::element_type> lock(*m_mutex);
     if (!m_mhd) {
-        m_mhd = MHD_start_daemon(MHD_USE_INTERNAL_POLLING_THREAD | MHD_USE_ERROR_LOG | (m_listenAddress.isIPv6()?MHD_USE_IPv6:0), 0, nullptr, nullptr, HTTPServer::__accessHandlerCallback, this, MHD_OPTION_SOCK_ADDR, static_cast<const struct sockaddr*>(m_listenAddress), MHD_OPTION_END);
+        const unsigned int base_flags = MHD_USE_INTERNAL_POLLING_THREAD | MHD_USE_ERROR_LOG | (m_listenAddress.isIPv6()?MHD_USE_IPv6:0);
+        if (m_tls) {
+            if (MHD_is_feature_supported(MHD_FEATURE_TLS) != MHD_YES) {
+                throw std::runtime_error("TLS was asked for, but libmicrohttpd was built without TLS support");
+            }
+            m_tlsCertificatePem = read_pem_file(m_tls->certificateFile, "certificate");
+            m_tlsPrivateKeyPem = read_pem_file(m_tls->privateKeyFile, "private key");
+            if (m_tls->privateKeyPassword) {
+                m_mhd = MHD_start_daemon(base_flags | MHD_USE_TLS, 0, nullptr, nullptr, HTTPServer::__accessHandlerCallback, this,
+                                         MHD_OPTION_SOCK_ADDR, static_cast<const struct sockaddr*>(m_listenAddress),
+                                         MHD_OPTION_HTTPS_MEM_KEY, m_tlsPrivateKeyPem.c_str(),
+                                         MHD_OPTION_HTTPS_MEM_CERT, m_tlsCertificatePem.c_str(),
+                                         MHD_OPTION_HTTPS_KEY_PASSWORD, m_tls->privateKeyPassword->c_str(),
+                                         MHD_OPTION_END);
+            } else {
+                m_mhd = MHD_start_daemon(base_flags | MHD_USE_TLS, 0, nullptr, nullptr, HTTPServer::__accessHandlerCallback, this,
+                                         MHD_OPTION_SOCK_ADDR, static_cast<const struct sockaddr*>(m_listenAddress),
+                                         MHD_OPTION_HTTPS_MEM_KEY, m_tlsPrivateKeyPem.c_str(),
+                                         MHD_OPTION_HTTPS_MEM_CERT, m_tlsCertificatePem.c_str(),
+                                         MHD_OPTION_END);
+            }
+            // Not a cleartext fallback: a certificate or key the TLS library refuses leaves no server.
+            if (!m_mhd) throw std::runtime_error("Cannot start the HTTPS server: the TLS library refused the certificate or the key, or the address is in use");
+        } else {
+            m_mhd = MHD_start_daemon(base_flags, 0, nullptr, nullptr, HTTPServer::__accessHandlerCallback, this, MHD_OPTION_SOCK_ADDR, static_cast<const struct sockaddr*>(m_listenAddress), MHD_OPTION_END);
+        }
         if (m_listenAddress.port() == 0) {
             /* TODO: Get ephemeral port from MHD */
         }

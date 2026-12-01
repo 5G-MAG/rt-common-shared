@@ -23,6 +23,8 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 
 #include "common.hh"
 #include "SockAddr.hh"
@@ -34,8 +36,23 @@ class HTTPRequestHandler;
 
 class HTTPServer {
 public:
+    /** Serve HTTPS rather than HTTP.
+     *
+     * TS 26.517 V19.3.0 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces". The certificate and the
+     * key are read when the server starts, and a file that cannot be read, or is empty, stops it with an exception:
+     * a server that was asked for TLS never falls back to cleartext. The protocol versions and cipher suites are
+     * those of the TLS library's default priorities, which include TLS 1.3 [24].
+     */
+    struct TlsConfig {
+        std::string certificateFile;                  //!< PEM file: the certificate, followed by any intermediates
+        std::string privateKeyFile;                   //!< PEM file: the private key of the certificate
+        std::optional<std::string> privateKeyPassword; //!< The password of the private key, if it is encrypted
+    };
+
     HTTPServer();
     HTTPServer(const SockAddr &listen_address, const std::shared_ptr<HTTPRequestHandler> &request_handler);
+    HTTPServer(const SockAddr &listen_address, const std::shared_ptr<HTTPRequestHandler> &request_handler,
+               const TlsConfig &tls);
     HTTPServer(HTTPServer &&other);
     HTTPServer(const HTTPServer &other) = delete;
 
@@ -48,6 +65,7 @@ public:
     void close();
 
     const SockAddr &listenAddress() const { return m_listenAddress; };
+    bool tlsEnabled() const { return m_tls.has_value(); };
 
     const std::string &serverName() const { return m_serverName; };
     HTTPServer &serverName(const std::string &name) { m_serverName = name; return *this; };
@@ -71,6 +89,10 @@ private:
     std::shared_ptr<std::recursive_mutex> m_mutex;
     MHD_Daemon *m_mhd;
     std::string m_serverName;
+    std::optional<TlsConfig> m_tls;
+    // The PEM text handed to the TLS library; kept for as long as the daemon runs.
+    std::string m_tlsCertificatePem;
+    std::string m_tlsPrivateKeyPem;
 };
 
 HTTPXPP_NAMESPACE_STOP

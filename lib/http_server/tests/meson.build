@@ -17,3 +17,10 @@ test_http_request_exe = executable('test_http_request', 'test_http_request.cc',
     dependencies : [libhttpxpp_dep],
     install : false)
 test('test_http_request', test_http_request_exe, suite: 'unit', timeout: 60, protocol: 'exitcode')
+
+# HTTPServer's TLS support, with a real GnuTLS client against a server started with a certificate and a key, see
+# the test's own file comment.
+test_http_server_tls_exe = executable('test_http_server_tls', 'test_http_server_tls.cc',
+    dependencies : [libhttpxpp_dep],
+    install : false)
+test('test_http_server_tls', test_http_server_tls_exe, suite: 'unit', timeout: 120, protocol: 'exitcode')
