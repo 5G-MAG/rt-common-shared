@@ -6,12 +6,22 @@ On Windows, building is supported through WSL, or else using the Dockerfile.
 
 Please use the following introductions according to your target ANDROID_API, ndk, etc.
 
+The libraries are built with the DASH demuxer when libxml2 sources are given (`LIBXML2_SRC_DIR`): FFmpeg reads DASH manifests
+(MPD) only with libxml2. libxml2 is built as a static library and linked into `libavformat`; its notice is copied to
+`LICENSE.libxml2` next to the libraries. The Dockerfile always builds with it.
+
 ***build.sh* usage :**
 
 ```
 # Get ffmpeg sources
+mkdir -p src
 curl -LO "https://www.ffmpeg.org/releases/ffmpeg-7.1.1.tar.bz2"
 tar xf ffmpeg-7.1.1.tar.bz2 -C src && rm ffmpeg-7.1.1.tar.bz2
+
+# Get libxml2 sources (for the DASH demuxer; leave out to build without DASH)
+curl -LO "https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.5.tar.xz"
+tar xf libxml2-2.13.5.tar.xz -C src && rm libxml2-2.13.5.tar.xz
+export LIBXML2_SRC_DIR=$(pwd)/src/libxml2-2.13.5
 
 # Configure NDK path
 export ANDROID_SDK=/path/to/android-sdk
